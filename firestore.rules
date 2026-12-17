@@ -1,0 +1,154 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9._-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUserAccount(data) {
+      return data.keys().hasAll(['displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['displayName', 'createdAt', 'updatedAt'])
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCloudPlaylist(data, userId) {
+      return data.keys().hasAll([
+          'ownerUid', 'name', 'sourceType', 'sourceUri',
+          'epgUrl', 'xtreamServer', 'xtreamUser', 'xtreamPass',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'name', 'sourceType', 'sourceUri',
+          'epgUrl', 'xtreamServer', 'xtreamUser', 'xtreamPass',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerUid is string
+        && data.ownerUid == userId
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 120
+        && data.sourceType is string
+        && data.sourceType in ['XTREAM', 'URL']
+        && data.sourceUri is string
+        && data.sourceUri.size() >= 1
+        && data.sourceUri.size() <= 2048
+        && data.epgUrl is string
+        && data.epgUrl.size() <= 2048
+        && data.xtreamServer is string
+        && data.xtreamServer.size() <= 512
+        && data.xtreamUser is string
+        && data.xtreamUser.size() <= 256
+        && data.xtreamPass is string
+        && data.xtreamPass.size() <= 256
+        && (data.sourceType != 'XTREAM' || (data.xtreamServer.size() >= 1 && data.xtreamUser.size() >= 1 && data.xtreamPass.size() >= 1))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidShareCodeEntryMap(entry) {
+      return entry is map
+        && entry.keys().hasAll(['name', 'sourceType', 'sourceUri', 'epgUrl', 'xtreamServer', 'xtreamUser', 'xtreamPass'])
+        && entry.keys().hasOnly(['name', 'sourceType', 'sourceUri', 'epgUrl', 'xtreamServer', 'xtreamUser', 'xtreamPass'])
+        && entry.name is string && entry.name.size() >= 1 && entry.name.size() <= 120
+        && entry.sourceType is string && entry.sourceType in ['XTREAM', 'URL']
+        && entry.sourceUri is string && entry.sourceUri.size() >= 1 && entry.sourceUri.size() <= 2048
+        && entry.epgUrl is string && entry.epgUrl.size() <= 2048
+        && entry.xtreamServer is string && entry.xtreamServer.size() <= 512
+        && entry.xtreamUser is string && entry.xtreamUser.size() <= 256
+        && entry.xtreamPass is string && entry.xtreamPass.size() <= 256;
+    }
+
+    function isValidShareCode(data) {
+      return data.keys().hasAll(['ownerUid', 'title', 'itemCount', 'entries', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerUid', 'title', 'itemCount', 'entries', 'createdAt', 'updatedAt'])
+        && data.ownerUid is string
+        && data.ownerUid == request.auth.uid
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 120
+        && data.itemCount is int
+        && data.itemCount >= 1
+        && data.itemCount <= 20
+        && data.entries is list
+        && data.entries.size() == data.itemCount
+        && data.entries.size() >= 1
+        && data.entries.size() <= 20
+        && isValidShareCodeEntryMap(data.entries[0])
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get, delete: if isOwner(userId);
+      allow list: if false;
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserAccount(incoming())
+        && incoming().createdAt <= request.time
+        && incoming().updatedAt <= request.time;
+      allow update: if isOwner(userId)
+        && isValidUserAccount(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt <= request.time;
+
+      match /cloudPlaylists/{playlistId} {
+        allow get, list, delete: if isOwner(userId);
+        allow create: if isOwner(userId)
+          && isValidId(playlistId)
+          && isValidCloudPlaylist(incoming(), userId)
+          && incoming().createdAt <= request.time
+          && incoming().updatedAt <= request.time;
+        allow update: if isOwner(userId)
+          && isValidCloudPlaylist(incoming(), userId)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt <= request.time;
+      }
+    }
+
+    match /shareCodes/{codeId} {
+      allow get: if isSignedIn() && codeId.size() >= 8 && codeId.size() <= 24;
+      allow list: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isSignedIn()
+        && isValidId(codeId)
+        && codeId.size() >= 8
+        && codeId.size() <= 24
+        && isValidShareCode(incoming())
+        && incoming().createdAt <= request.time
+        && incoming().updatedAt <= request.time;
+      allow update: if isSignedIn()
+        && existing().ownerUid == request.auth.uid
+        && isValidShareCode(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt <= request.time;
+      allow delete: if isSignedIn() && existing().ownerUid == request.auth.uid;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

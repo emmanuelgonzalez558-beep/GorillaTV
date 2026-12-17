@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">GorillaTV</string>
+    <string name="nav_home">Inicio</string>
+    <string name="nav_live">En vivo</string>
+    <string name="nav_cinema">Cine y Series</string>
+    <string name="nav_playlists">Listas M3U</string>
+    <string name="nav_settings">Ajustes</string>
+    <string name="cast_route_desc">Transmitir a Chromecast</string>
+    <string name="subtitles_title">Subtítulos en español</string>
+</resources>

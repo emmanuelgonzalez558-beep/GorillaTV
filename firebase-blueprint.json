@@ -1,0 +1,140 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Authenticated GorillaTV user profile for cross-device playlist cloud sync.",
+      "type": "object",
+      "properties": {
+        "displayName": {
+          "type": "string",
+          "description": "User display name shown in the cloud sync card."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["displayName", "createdAt", "updatedAt"]
+    },
+    "CloudPlaylist": {
+      "title": "CloudPlaylist",
+      "description": "Saved M3U URL or Xtream Codes playlist profile synced to the user's Google account.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase UID of the user who owns this playlist."
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name of the playlist profile."
+        },
+        "sourceType": {
+          "type": "string",
+          "enum": ["XTREAM", "URL"],
+          "description": "Source type of the playlist."
+        },
+        "sourceUri": {
+          "type": "string",
+          "description": "M3U URL or normalized Xtream server URL."
+        },
+        "epgUrl": {
+          "type": "string",
+          "description": "Optional XMLTV EPG URL."
+        },
+        "xtreamServer": {
+          "type": "string",
+          "description": "Xtream Codes server base URL."
+        },
+        "xtreamUser": {
+          "type": "string",
+          "description": "Xtream Codes username."
+        },
+        "xtreamPass": {
+          "type": "string",
+          "description": "Xtream Codes password."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "name",
+        "sourceType",
+        "sourceUri",
+        "epgUrl",
+        "xtreamServer",
+        "xtreamUser",
+        "xtreamPass",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ShareCodeBundle": {
+      "title": "ShareCodeBundle",
+      "description": "Transferable share code storing up to 20 M3U/Xtream playlist entries so another device can load them without manual typing.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase UID of the user who generated this share code."
+        },
+        "title": {
+          "type": "string",
+          "description": "Summary label for the shared playlists."
+        },
+        "itemCount": {
+          "type": "integer",
+          "description": "Number of playlist entries inside this share code."
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "description": "Bounded list of native Firestore maps describing each playlist."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "title",
+        "itemCount",
+        "entries",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Per-user cloud sync profile accessible only by the signed-in owner."
+    },
+    "/users/{userId}/cloudPlaylists/{playlistId}": {
+      "schema": { "$ref": "#/entities/CloudPlaylist" },
+      "description": "Private user playlist definitions synced across devices."
+    },
+    "/shareCodes/{codeId}": {
+      "schema": { "$ref": "#/entities/ShareCodeBundle" },
+      "description": "Unguessable short share codes allowing authenticated devices to fetch a shared playlist bundle by exact code ID while restricting listing and writes to the owner."
+    }
+  }
+}

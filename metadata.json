@@ -1,0 +1,6 @@
+{
+  "name": "GorillaTV",
+  "description": "Reproductor moderno de TV por internet y contenido multimedia con listas M3U, Chromecast y subtítulos externos en español.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
