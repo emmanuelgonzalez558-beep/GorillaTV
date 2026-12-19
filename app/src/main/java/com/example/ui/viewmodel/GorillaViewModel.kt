@@ -11,6 +11,7 @@ import com.example.data.local.EpgProgramEntity
 import com.example.data.local.GorillaDatabase
 import com.example.data.local.PlaylistEntity
 import com.example.data.local.PreferencesManager
+import com.example.data.local.ProgramReminderEntity
 import com.example.data.local.WatchProgressEntity
 import com.example.data.remote.CloudSyncRepository
 import com.example.data.remote.GoogleAuthManager
@@ -18,9 +19,14 @@ import com.example.data.remote.authStateFlow
 import com.example.data.repository.GorillaRepository
 import com.example.model.AccentPalette
 import com.example.model.AspectMode
+import com.example.model.AutoRefreshInterval
+import com.example.model.BufferProfile
+import com.example.model.CloudFavoriteDoc
 import com.example.model.CloudPlaylistDoc
+import com.example.model.CloudProgressDoc
 import com.example.model.CloudUserSummary
 import com.example.model.ContentKind
+import com.example.model.DeviceMode
 import com.example.model.MediaTrackInfo
 import com.example.model.OpenSubtitleCandidate
 import com.example.model.SeriesEpisode
@@ -89,6 +95,13 @@ class GorillaViewModel(application: Application) : AndroidViewModel(application)
     val preferences: StateFlow<UserPreferences> = repository.observePreferences()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserPreferences())
 
+    private val defaultDetectedDeviceMode: DeviceMode =
+        PreferencesManager.detectDefaultDeviceMode(application)
+
+    val resolvedDeviceMode: StateFlow<DeviceMode> = preferences
+        .map { it.deviceMode ?: defaultDetectedDeviceMode }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), defaultDetectedDeviceMode)
+
     val playlists: StateFlow<List<PlaylistEntity>> = repository.observePlaylists()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -126,6 +139,9 @@ class GorillaViewModel(application: Application) : AndroidViewModel(application)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
     val watchProgress: StateFlow<List<WatchProgressEntity>> = repository.observeWatchProgress()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val reminders: StateFlow<List<ProgramReminderEntity>> = repository.observeReminders()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val playbackState: StateFlow<PlayerPlaybackState> = playerController.state
@@ -201,18 +217,67 @@ class GorillaViewModel(application: Application) : AndroidViewModel(application)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val cloudFavorites: StateFlow<List<CloudFavoriteDoc>> = cloudUser
+        .flatMapLatest { user ->
+            if (user == null) flowOf(emptyList())
+            else cloudRepository.observeCloudFavorites(user.uid).catch { err ->
+                val firestoreErr = generateSequence(err) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreErr == null && err is CancellationException) throw err
+                Log.w("GorillaCloudVM", "Error observing cloudFavorites", firestoreErr ?: err)
+                emit(emptyList())
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val cloudProgress: StateFlow<List<CloudProgressDoc>> = cloudUser
+        .flatMapLatest { user ->
+            if (user == null) flowOf(emptyList())
+            else cloudRepository.observeCloudProgress(user.uid).catch { err ->
+                val firestoreErr = generateSequence(err) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreErr == null && err is CancellationException) throw err
+                Log.w("GorillaCloudVM", "Error observing cloudProgress", firestoreErr ?: err)
+                emit(emptyList())
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     private val _isCloudBusy = MutableStateFlow(false)
     val isCloudBusy: StateFlow<Boolean> = _isCloudBusy.asStateFlow()
 
     private val _lastGeneratedShareCode = MutableStateFlow<String?>(null)
     val lastGeneratedShareCode: StateFlow<String?> = _lastGeneratedShareCode.asStateFlow()
 
+    private var didAutoRefreshThisSession = false
+
     init {
         playerController.connect()
         viewModelScope.launch {
             preferences.collect { prefs ->
                 playerController.setAspectMode(prefs.defaultAspectMode)
+                playerController.updatePlaybackPreferences(
+                    autoReconnect = prefs.autoReconnectEnabled,
+                    autoNextEpisode = prefs.autoNextEpisodeEnabled,
+                )
             }
+        }
+        viewModelScope.launch {
+            combine(playlists, preferences) { list, prefs -> list to prefs }
+                .collect { (list, prefs) ->
+                    if (!didAutoRefreshThisSession && list.isNotEmpty() && prefs.autoRefreshInterval != AutoRefreshInterval.OFF) {
+                        val intervalMs = prefs.autoRefreshInterval.hours * 3_600_000L
+                        val now = System.currentTimeMillis()
+                        if (now - prefs.lastAutoRefreshMs >= intervalMs) {
+                            didAutoRefreshThisSession = true
+                            autoRefreshActivePlaylists(silent = true)
+                        }
+                    }
+                }
         }
     }
 
@@ -274,8 +339,11 @@ class GorillaViewModel(application: Application) : AndroidViewModel(application)
             cloudRepository.ensureUserProfile(user.uid, user.displayName)
             cloudRepository.syncLocalPlaylistsToCloud(user.uid, playlists.value)
                 .onSuccess { count ->
+                    val localFavs = repository.getAllLocalFavorites()
+                    val favSynced = cloudRepository.syncFavoritesToCloud(user.uid, localFavs).getOrDefault(0)
+                    val progSynced = cloudRepository.syncProgressToCloud(user.uid, watchProgress.value).getOrDefault(0)
                     _feedback.value = FeedbackBanner(
-                        "Se sincronizaron $count lista(s) en tu nube de Google."
+                        "Nube actualizada: $count lista(s), $favSynced favorito(s) y $progSynced progreso(s)."
                     )
                 }
                 .onFailure { err ->
@@ -290,8 +358,10 @@ class GorillaViewModel(application: Application) : AndroidViewModel(application)
 
     fun downloadPlaylistsFromCloud() {
         val items = cloudPlaylists.value
-        if (items.isEmpty()) {
-            _feedback.value = FeedbackBanner("No tienes listas guardadas en la nube todavía.")
+        val cloudFavs = cloudFavorites.value
+        val cloudProgs = cloudProgress.value
+        if (items.isEmpty() && cloudFavs.isEmpty() && cloudProgs.isEmpty()) {
+            _feedback.value = FeedbackBanner("No tienes datos guardados en la nube todavía.")
             return
         }
         val entries = items.map { doc ->
@@ -308,21 +378,34 @@ class GorillaViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             _isCloudBusy.value = true
             _isBusy.value = true
-            repository.importPortableEntries(entries)
-                .onSuccess { (imported, skipped) ->
-                    val msg = when {
-                        imported > 0 && skipped > 0 -> "$imported lista(s) descargadas ($skipped ya estaban en este dispositivo)."
-                        imported > 0 -> "$imported lista(s) sincronizadas desde tu nube."
-                        else -> "Todas tus listas de la nube ya están cargadas en este dispositivo."
+            var playlistMsg = ""
+            if (entries.isNotEmpty()) {
+                repository.importPortableEntries(entries)
+                    .onSuccess { (imported, skipped) ->
+                        playlistMsg = when {
+                            imported > 0 && skipped > 0 -> "$imported lista(s) nuevas ($skipped ya estaban)."
+                            imported > 0 -> "$imported lista(s) descargadas."
+                            else -> "Listas al día."
+                        }
                     }
-                    _feedback.value = FeedbackBanner(msg)
-                }
-                .onFailure { err ->
-                    _feedback.value = FeedbackBanner(
-                        err.message ?: "Error al sincronizar desde la nube.",
-                        isError = true,
-                    )
-                }
+                    .onFailure { err ->
+                        _feedback.value = FeedbackBanner(
+                            err.message ?: "Error al sincronizar listas desde la nube.",
+                            isError = true,
+                        )
+                    }
+            }
+            val restoredFavs = repository.applyCloudFavorites(cloudFavs)
+            val restoredProgs = repository.applyCloudProgress(cloudProgs)
+            val extras = buildList {
+                if (restoredFavs > 0) add("$restoredFavs favorito(s)")
+                if (restoredProgs > 0) add("$restoredProgs progreso(s)")
+            }
+            val summary = listOf(playlistMsg, if (extras.isNotEmpty()) "Restaurados: ${extras.joinToString(" y ")}." else "")
+                .filter { it.isNotBlank() }
+                .joinToString(" ")
+                .ifBlank { "Sincronización completada." }
+            _feedback.value = FeedbackBanner(summary)
             _isBusy.value = false
             _isCloudBusy.value = false
         }
@@ -576,7 +659,73 @@ class GorillaViewModel(application: Application) : AndroidViewModel(application)
 
     fun toggleFavorite(channel: ChannelEntity) {
         viewModelScope.launch {
+            val nextFav = !channel.isFavorite
             repository.toggleFavorite(channel)
+            cloudUser.value?.let { user ->
+                cloudRepository.setCloudFavorite(user.uid, channel, nextFav)
+            }
+        }
+    }
+
+    fun scheduleReminder(channel: ChannelEntity, program: EpgProgramEntity) {
+        viewModelScope.launch {
+            repository.scheduleReminder(channel, program, minutesBefore = 5)
+            _feedback.value = FeedbackBanner("Recordatorio activado para \"${program.title}\" (5 min antes).")
+        }
+    }
+
+    fun cancelReminder(reminderKey: String) {
+        viewModelScope.launch {
+            repository.cancelReminder(reminderKey)
+            _feedback.value = FeedbackBanner("Recordatorio cancelado.")
+        }
+    }
+
+    fun togglePinnedCategory(category: String) {
+        viewModelScope.launch {
+            prefsManager.togglePinnedCategory(category)
+        }
+    }
+
+    fun toggleHiddenCategory(category: String) {
+        viewModelScope.launch {
+            prefsManager.toggleHiddenCategory(category)
+            if (_filterState.value.selectedGroup.equals(category, ignoreCase = true)) {
+                _filterState.update { it.copy(selectedGroup = "Todos") }
+            }
+        }
+    }
+
+    fun clearHiddenCategories() {
+        viewModelScope.launch {
+            prefsManager.clearHiddenCategories()
+            _feedback.value = FeedbackBanner("Todas las carpetas ocultas vuelven a estar visibles.")
+        }
+    }
+
+    fun autoRefreshActivePlaylists(silent: Boolean = false) {
+        val activeIds = activePlaylistIds.value.toSet()
+        val targets = playlists.value.filter {
+            activeIds.contains(it.id) && (it.sourceType == "URL" || it.sourceType == "XTREAM")
+        }
+        if (targets.isEmpty()) {
+            if (!silent) _feedback.value = FeedbackBanner("No hay listas en línea activas para actualizar.")
+            return
+        }
+        viewModelScope.launch {
+            if (!silent) _isBusy.value = true
+            var refreshed = 0
+            targets.forEach { playlist ->
+                repository.refreshPlaylist(playlist).onSuccess { refreshed++ }
+            }
+            prefsManager.setLastAutoRefreshMs(System.currentTimeMillis())
+            if (refreshed > 0) {
+                _feedback.value = FeedbackBanner(
+                    if (silent) "Listas y guía EPG actualizadas automáticamente."
+                    else "$refreshed lista(s) y guía EPG actualizadas."
+                )
+            }
+            if (!silent) _isBusy.value = false
         }
     }
 
@@ -822,6 +971,16 @@ class GorillaViewModel(application: Application) : AndroidViewModel(application)
     }
 
     // Settings updates
+    fun setDeviceMode(mode: DeviceMode) {
+        viewModelScope.launch {
+            prefsManager.setDeviceMode(mode)
+            _feedback.value = FeedbackBanner(
+                if (mode == DeviceMode.TV) "Modo TV / Google TV activado."
+                else "Modo Smartphone / Android activado."
+            )
+        }
+    }
+
     fun setAccentPalette(palette: AccentPalette) {
         viewModelScope.launch { prefsManager.setAccentPalette(palette) }
     }
@@ -845,6 +1004,32 @@ class GorillaViewModel(application: Application) : AndroidViewModel(application)
 
     fun setAutoPlayNextChannel(enabled: Boolean) {
         viewModelScope.launch { prefsManager.setAutoPlayNextChannel(enabled) }
+    }
+
+    fun setAutoNextEpisodeEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsManager.setAutoNextEpisodeEnabled(enabled) }
+    }
+
+    fun setAutoReconnectEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsManager.setAutoReconnectEnabled(enabled) }
+    }
+
+    fun setBufferProfile(profile: BufferProfile) {
+        viewModelScope.launch {
+            prefsManager.setBufferProfile(profile)
+            _feedback.value = FeedbackBanner("Búfer cambiado a ${profile.displayName} (aplica al reiniciar la reproducción).")
+        }
+    }
+
+    fun setCustomUserAgent(userAgent: String) {
+        viewModelScope.launch {
+            prefsManager.setCustomUserAgent(userAgent)
+            _feedback.value = FeedbackBanner("User-Agent guardado.")
+        }
+    }
+
+    fun setAutoRefreshInterval(interval: AutoRefreshInterval) {
+        viewModelScope.launch { prefsManager.setAutoRefreshInterval(interval) }
     }
 
     fun setParentalControl(pin: String, blockedCategories: Set<String>) {

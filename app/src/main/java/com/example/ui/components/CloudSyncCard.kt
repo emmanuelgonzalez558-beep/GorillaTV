@@ -121,7 +121,7 @@ fun CloudSyncCard(
                     )
                     Text(
                         text = if (cloudUser == null) {
-                            "Guarda tus listas en Google y compártelas con otro dispositivo sin escribir URLs."
+                            "Guarda tus listas, favoritos y progreso de reproducción en Google entre tu móvil y TV."
                         } else {
                             "Conectado como ${cloudUser.displayName}"
                         },

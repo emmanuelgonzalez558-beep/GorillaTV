@@ -18,6 +18,11 @@ object CategorySorter {
         "newly added", "recently added", "latest", "estrenos", "nuevos",
     )
 
+    private val eventTokenRegex = Regex(
+        """(?<![\p{L}\p{N}])(eventos?|events?|ppv|pay[- ]per[- ]view|match ?day|partidos en vivo|partidos de hoy|partidos del d[ií]a)(?![\p{L}\p{N}])""",
+        RegexOption.IGNORE_CASE,
+    )
+
     private val mexicoTokenRegex = Regex(
         """(^|[\s|\[\]():/\-_])(mx|mex|mexico|méxico|cdmx)($|[\s|\[\]():/\-_])""",
         RegexOption.IGNORE_CASE,
@@ -56,6 +61,12 @@ object CategorySorter {
         return recentKeywords.any { lower.contains(it) }
     }
 
+    fun isEventCategory(name: String): Boolean {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty() || isAdultCategory(trimmed) || isRecentCategory(trimmed)) return false
+        return eventTokenRegex.containsMatchIn(trimmed)
+    }
+
     fun isMexicoCategory(name: String): Boolean {
         val trimmed = name.trim()
         if (trimmed.isEmpty() || isAdultCategory(trimmed)) return false
@@ -75,19 +86,21 @@ object CategorySorter {
 
     /**
      * Ordering tiers:
-     * 1 -> Recent folders ("Recientemente", "Recientes", etc.)
-     * 2 -> Named thematic categories (Cine, Deportes, Noticias, etc.)
-     * 3 -> Mexico categories
-     * 4 -> Other country categories
-     * 5 -> Adult / XXX categories (always at the very end)
+     * 1 -> Recent folders ("Recientemente", "Agregado recientemente", "Recientes", etc.)
+     * 2 -> Event folders ("Eventos", "PPV", "Live Events", etc.)
+     * 3 -> Named thematic categories (Cine, Deportes, Noticias, etc.)
+     * 4 -> Mexico categories
+     * 5 -> Other country categories
+     * 6 -> Adult / XXX categories (always at the very end)
      */
     fun tierOf(name: String): Int {
         return when {
-            isAdultCategory(name) -> 5
+            isAdultCategory(name) -> 6
             name.equals(RECENT_CATEGORY, ignoreCase = true) || isRecentCategory(name) -> 1
-            isMexicoCategory(name) -> 3
-            isOtherCountryCategory(name) -> 4
-            else -> 2
+            isEventCategory(name) -> 2
+            isMexicoCategory(name) -> 4
+            isOtherCountryCategory(name) -> 5
+            else -> 3
         }
     }
 
@@ -96,23 +109,46 @@ object CategorySorter {
         return normalized.replace(Regex("""\p{Mn}+"""), "").lowercase(Locale.ROOT)
     }
 
-    fun sortCategories(categories: Collection<String>): List<String> {
-        return categories.distinct().sortedWith(
-            compareBy<String>(
-                { tierOf(it) },
-                { !it.equals(RECENT_CATEGORY, ignoreCase = true) },
-                { sortKey(it) },
+    fun sortCategories(
+        categories: Collection<String>,
+        pinnedCategories: Set<String> = emptySet(),
+        hiddenCategories: Set<String> = emptySet(),
+    ): List<String> {
+        val hiddenLower = hiddenCategories.map { it.trim().lowercase(Locale.ROOT) }.toSet()
+        val pinnedLower = pinnedCategories.map { it.trim().lowercase(Locale.ROOT) }.toSet()
+        return categories
+            .distinct()
+            .filter { cat ->
+                cat.equals(RECENT_CATEGORY, ignoreCase = true) ||
+                    cat.trim().lowercase(Locale.ROOT) !in hiddenLower
+            }
+            .sortedWith(
+                compareBy<String>(
+                    { if (it.trim().lowercase(Locale.ROOT) in pinnedLower) 0 else tierOf(it) },
+                    { !it.equals(RECENT_CATEGORY, ignoreCase = true) },
+                    { sortKey(it) },
+                )
             )
-        )
     }
 
-    fun sortCategoryCounts(items: List<Pair<String, Int>>): List<Pair<String, Int>> {
-        return items.sortedWith(
-            compareBy<Pair<String, Int>>(
-                { tierOf(it.first) },
-                { !it.first.equals(RECENT_CATEGORY, ignoreCase = true) },
-                { sortKey(it.first) },
+    fun sortCategoryCounts(
+        items: List<Pair<String, Int>>,
+        pinnedCategories: Set<String> = emptySet(),
+        hiddenCategories: Set<String> = emptySet(),
+    ): List<Pair<String, Int>> {
+        val hiddenLower = hiddenCategories.map { it.trim().lowercase(Locale.ROOT) }.toSet()
+        val pinnedLower = pinnedCategories.map { it.trim().lowercase(Locale.ROOT) }.toSet()
+        return items
+            .filter { (cat, _) ->
+                cat.equals(RECENT_CATEGORY, ignoreCase = true) ||
+                    cat.trim().lowercase(Locale.ROOT) !in hiddenLower
+            }
+            .sortedWith(
+                compareBy<Pair<String, Int>>(
+                    { if (it.first.trim().lowercase(Locale.ROOT) in pinnedLower) 0 else tierOf(it.first) },
+                    { !it.first.equals(RECENT_CATEGORY, ignoreCase = true) },
+                    { sortKey(it.first) },
+                )
             )
-        )
     }
 }

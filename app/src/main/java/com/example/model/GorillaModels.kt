@@ -88,7 +88,31 @@ data class OpenSubtitleCandidate(
     val hearingImpaired: Boolean,
 )
 
+enum class BufferProfile(
+    val displayName: String,
+    val minBufferMs: Int,
+    val maxBufferMs: Int,
+    val bufferForPlaybackMs: Int,
+    val bufferForPlaybackAfterRebufferMs: Int,
+) {
+    LOW("Bajo (rápido)", 1500, 3000, 500, 1000),
+    NORMAL("Normal", 2500, 15000, 1000, 2000),
+    HIGH("Alto (estable)", 5000, 30000, 2000, 5000),
+}
+
+enum class AutoRefreshInterval(val displayName: String, val hours: Int) {
+    OFF("Desactivado", 0),
+    EVERY_12H("Cada 12 h", 12),
+    EVERY_24H("Cada 24 h", 24),
+}
+
+enum class DeviceMode(val displayName: String, val shortLabel: String) {
+    MOBILE("Smartphone / Android", "Móvil"),
+    TV("TV / Google TV", "TV"),
+}
+
 data class UserPreferences(
+    val deviceMode: DeviceMode? = null,
     val activePlaylistIds: Set<Long> = emptySet(),
     val accentPalette: AccentPalette = AccentPalette.AMBER,
     val subtitlesEnabledByDefault: Boolean = true,
@@ -97,6 +121,14 @@ data class UserPreferences(
     val subtitleBackgroundOpacity: Float = 0.72f,
     val defaultAspectMode: AspectMode = AspectMode.AUTO,
     val autoPlayNextChannel: Boolean = true,
+    val autoNextEpisodeEnabled: Boolean = true,
+    val autoReconnectEnabled: Boolean = true,
+    val bufferProfile: BufferProfile = BufferProfile.NORMAL,
+    val customUserAgent: String = "",
+    val autoRefreshInterval: AutoRefreshInterval = AutoRefreshInterval.EVERY_24H,
+    val lastAutoRefreshMs: Long = 0L,
+    val pinnedCategories: Set<String> = emptySet(),
+    val hiddenCategories: Set<String> = emptySet(),
     val parentalPin: String = "",
     val blockedCategories: Set<String> = emptySet(),
     val tmdbApiKey: String = "",

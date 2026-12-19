@@ -17,8 +17,8 @@ android {
     applicationId = "com.aistudio.gorillatv.vktmpx"
     minSdk = 24
     targetSdk = 36
-    versionCode = 6
-    versionName = "6.0"
+    versionCode = 13
+    versionName = "13.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

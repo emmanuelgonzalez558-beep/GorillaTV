@@ -92,3 +92,22 @@ data class EpgProgramEntity(
     val startMs: Long,
     val endMs: Long,
 )
+
+@Entity(
+    tableName = "program_reminders",
+    indices = [Index("tvgId"), Index("startMs")],
+)
+data class ProgramReminderEntity(
+    @PrimaryKey val reminderKey: String,
+    val channelId: Long,
+    val channelName: String,
+    val streamUrl: String,
+    val groupTitle: String,
+    val logoUrl: String,
+    val tvgId: String,
+    val programTitle: String,
+    val startMs: Long,
+    val endMs: Long,
+    val notifyAtMs: Long,
+    val createdAt: Long = System.currentTimeMillis(),
+)

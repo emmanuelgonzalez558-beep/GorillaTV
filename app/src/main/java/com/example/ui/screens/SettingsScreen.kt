@@ -61,24 +61,41 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.AccentPalette
 import com.example.model.AspectMode
+import com.example.model.AutoRefreshInterval
+import com.example.model.BufferProfile
+import com.example.model.DeviceMode
 import com.example.model.UserPreferences
+import com.example.ui.components.DeviceModeToggleBar
 import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.ObsidianBorder
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.OnAmber
 import com.example.ui.theme.TextSecondary
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     preferences: UserPreferences,
+    currentDeviceMode: DeviceMode = DeviceMode.MOBILE,
+    onDeviceModeChange: (DeviceMode) -> Unit = {},
     onAccentPaletteChange: (AccentPalette) -> Unit,
     onToggleSubtitlesDefault: (Boolean) -> Unit,
     onSubtitleFontScaleChange: (Float) -> Unit,
     onSubtitleBgOpacityChange: (Float) -> Unit,
     onDefaultAspectModeChange: (AspectMode) -> Unit,
     onToggleAutoPlayNext: (Boolean) -> Unit,
+    onToggleAutoNextEpisode: (Boolean) -> Unit = {},
+    onToggleAutoReconnect: (Boolean) -> Unit = {},
+    onBufferProfileChange: (BufferProfile) -> Unit = {},
+    onSaveCustomUserAgent: (String) -> Unit = {},
+    onAutoRefreshIntervalChange: (AutoRefreshInterval) -> Unit = {},
+    onRefreshPlaylistsNow: () -> Unit = {},
+    onOpenCategoryManager: () -> Unit = {},
+    onClearHiddenCategories: () -> Unit = {},
     onSaveParentalControl: (pin: String, blockedCategories: Set<String>) -> Unit,
     onSaveTmdbKey: (String) -> Unit,
     onSaveOpenSubtitlesKey: (String) -> Unit,
@@ -91,6 +108,9 @@ fun SettingsScreen(
     var pinInput by rememberSaveable(preferences.parentalPin) { mutableStateOf(preferences.parentalPin) }
     var blockedInput by rememberSaveable(preferences.blockedCategories) {
         mutableStateOf(preferences.blockedCategories.joinToString(", "))
+    }
+    var userAgentInput by rememberSaveable(preferences.customUserAgent) {
+        mutableStateOf(preferences.customUserAgent)
     }
     var tmdbInput by rememberSaveable(preferences.tmdbApiKey) { mutableStateOf(preferences.tmdbApiKey) }
     var osInput by rememberSaveable(preferences.openSubtitlesApiKey) { mutableStateOf(preferences.openSubtitlesApiKey) }
@@ -114,6 +134,30 @@ fun SettingsScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            item {
+                Card(
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
+                    border = BorderStroke(1.dp, ObsidianBorder),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text("Modo de dispositivo", style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            text = "Elige si usas GorillaTV en un teléfono/tablet Android o en un televisor con control remoto (Google TV / Android TV).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                        )
+                        DeviceModeToggleBar(
+                            currentMode = currentDeviceMode,
+                            onSelectMode = onDeviceModeChange,
+                        )
+                    }
+                }
+            }
+
             item {
                 Card(
                     shape = MaterialTheme.shapes.large,
@@ -295,7 +339,7 @@ fun SettingsScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("Zapping rápido entre canales", style = MaterialTheme.typography.titleMedium)
                                 Text(
-                                    text = "Permite cambiar al canal anterior o siguiente desde el reproductor.",
+                                    text = "Permite cambiar al canal anterior o siguiente desde el reproductor y control TV.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextSecondary,
                                 )
@@ -306,6 +350,160 @@ fun SettingsScreen(
                                 colors = SwitchDefaults.colors(checkedThumbColor = OnAmber, checkedTrackColor = accent),
                                 modifier = Modifier.testTag("settings_autoplay_switch"),
                             )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Siguiente episodio automático", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = "Inicia una cuenta regresiva al terminar un episodio de serie.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary,
+                                )
+                            }
+                            Switch(
+                                checked = preferences.autoNextEpisodeEnabled,
+                                onCheckedChange = onToggleAutoNextEpisode,
+                                colors = SwitchDefaults.colors(checkedThumbColor = OnAmber, checkedTrackColor = accent),
+                                modifier = Modifier.testTag("settings_auto_next_ep_switch"),
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Reconexión automática", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = "Reintenta automáticamente hasta 3 veces si un canal se corta.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary,
+                                )
+                            }
+                            Switch(
+                                checked = preferences.autoReconnectEnabled,
+                                onCheckedChange = onToggleAutoReconnect,
+                                colors = SwitchDefaults.colors(checkedThumbColor = OnAmber, checkedTrackColor = accent),
+                                modifier = Modifier.testTag("settings_auto_reconnect_switch"),
+                            )
+                        }
+
+                        Text("Tamaño de búfer (estabilidad vs. velocidad)", style = MaterialTheme.typography.titleSmall)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            BufferProfile.entries.forEach { profile ->
+                                FilterChip(
+                                    selected = preferences.bufferProfile == profile,
+                                    onClick = { onBufferProfileChange(profile) },
+                                    label = { Text(profile.displayName) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = accent,
+                                        selectedLabelColor = OnAmber,
+                                    ),
+                                    modifier = Modifier.testTag("settings_buffer_${profile.name.lowercase()}"),
+                                )
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = userAgentInput,
+                            onValueChange = { userAgentInput = it },
+                            label = { Text("User-Agent personalizado (opcional)") },
+                            placeholder = { Text("GorillaTV/1.0 (Android; Media3)") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_user_agent_input"),
+                            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = accent, unfocusedBorderColor = ObsidianBorder),
+                        )
+                        OutlinedButton(
+                            onClick = { onSaveCustomUserAgent(userAgentInput) },
+                            border = BorderStroke(1.dp, ObsidianBorder),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_save_user_agent_button"),
+                        ) {
+                            Text("Guardar User-Agent")
+                        }
+                    }
+                }
+            }
+
+            item {
+                Card(
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
+                    border = BorderStroke(1.dp, ObsidianBorder),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Text("Carpetas y actualización automática", style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            text = "Fijadas: ${preferences.pinnedCategories.size} · Ocultas: ${preferences.hiddenCategories.size}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                onClick = onOpenCategoryManager,
+                                colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = OnAmber),
+                                modifier = Modifier.weight(1f).testTag("settings_manage_folders_button"),
+                            ) {
+                                Text("Gestionar carpetas")
+                            }
+                            if (preferences.hiddenCategories.isNotEmpty()) {
+                                OutlinedButton(
+                                    onClick = onClearHiddenCategories,
+                                    border = BorderStroke(1.dp, ObsidianBorder),
+                                    modifier = Modifier.weight(1f).testTag("settings_restore_hidden_button"),
+                                ) {
+                                    Text("Mostrar ocultas")
+                                }
+                            }
+                        }
+
+                        Text("Actualizar listas y guía EPG automáticamente", style = MaterialTheme.typography.titleSmall)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            AutoRefreshInterval.entries.forEach { interval ->
+                                FilterChip(
+                                    selected = preferences.autoRefreshInterval == interval,
+                                    onClick = { onAutoRefreshIntervalChange(interval) },
+                                    label = { Text(interval.displayName) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = accent,
+                                        selectedLabelColor = OnAmber,
+                                    ),
+                                    modifier = Modifier.testTag("settings_autorefresh_${interval.name.lowercase()}"),
+                                )
+                            }
+                        }
+                        if (preferences.lastAutoRefreshMs > 0L) {
+                            val fmt = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault())
+                            Text(
+                                text = "Última actualización: ${fmt.format(Date(preferences.lastAutoRefreshMs))}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary,
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onRefreshPlaylistsNow,
+                            border = BorderStroke(1.dp, accent.copy(alpha = 0.5f)),
+                            modifier = Modifier.fillMaxWidth().testTag("settings_refresh_now_button"),
+                        ) {
+                            Text("Actualizar listas y EPG ahora", color = accent)
                         }
                     }
                 }

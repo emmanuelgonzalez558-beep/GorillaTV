@@ -100,6 +100,44 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidCloudFavorite(data, userId) {
+      return data.keys().hasAll([
+          'ownerUid', 'streamUrl', 'name', 'groupTitle', 'kind', 'logoUrl', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'streamUrl', 'name', 'groupTitle', 'kind', 'logoUrl', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerUid is string && data.ownerUid == userId
+        && data.streamUrl is string && data.streamUrl.size() >= 1 && data.streamUrl.size() <= 2048
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
+        && data.groupTitle is string && data.groupTitle.size() <= 160
+        && data.kind is string && data.kind in ['LIVE', 'MOVIE', 'SERIES']
+        && data.logoUrl is string && data.logoUrl.size() <= 2048
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCloudProgress(data, userId) {
+      return data.keys().hasAll([
+          'ownerUid', 'streamUrl', 'title', 'groupTitle', 'kind', 'logoUrl',
+          'positionMs', 'durationMs', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'streamUrl', 'title', 'groupTitle', 'kind', 'logoUrl',
+          'positionMs', 'durationMs', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerUid is string && data.ownerUid == userId
+        && data.streamUrl is string && data.streamUrl.size() >= 1 && data.streamUrl.size() <= 2048
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 240
+        && data.groupTitle is string && data.groupTitle.size() <= 160
+        && data.kind is string && data.kind in ['LIVE', 'MOVIE', 'SERIES']
+        && data.logoUrl is string && data.logoUrl.size() <= 2048
+        && data.positionMs is int && data.positionMs >= 0
+        && data.durationMs is int && data.durationMs >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     match /users/{userId} {
       allow get, delete: if isOwner(userId);
       allow list: if false;
@@ -122,6 +160,34 @@ service cloud.firestore {
           && incoming().updatedAt <= request.time;
         allow update: if isOwner(userId)
           && isValidCloudPlaylist(incoming(), userId)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt <= request.time;
+      }
+
+      match /cloudFavorites/{favoriteId} {
+        allow get, list, delete: if isOwner(userId);
+        allow create: if isOwner(userId)
+          && isValidId(favoriteId)
+          && isValidCloudFavorite(incoming(), userId)
+          && incoming().createdAt <= request.time
+          && incoming().updatedAt <= request.time;
+        allow update: if isOwner(userId)
+          && isValidCloudFavorite(incoming(), userId)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt <= request.time;
+      }
+
+      match /cloudProgress/{progressId} {
+        allow get, list, delete: if isOwner(userId);
+        allow create: if isOwner(userId)
+          && isValidId(progressId)
+          && isValidCloudProgress(incoming(), userId)
+          && incoming().createdAt <= request.time
+          && incoming().updatedAt <= request.time;
+        allow update: if isOwner(userId)
+          && isValidCloudProgress(incoming(), userId)
           && incoming().ownerUid == existing().ownerUid
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt <= request.time;

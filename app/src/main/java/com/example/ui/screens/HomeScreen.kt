@@ -54,8 +54,10 @@ import com.example.data.local.EpgProgramEntity
 import com.example.data.local.PlaylistEntity
 import com.example.data.local.WatchProgressEntity
 import com.example.model.ContentKind
+import com.example.model.DeviceMode
 import com.example.ui.components.ChannelMediaCard
 import com.example.ui.components.ContinueWatchingCard
+import com.example.ui.components.DeviceModeToggleBar
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.ObsidianBorder
 import com.example.ui.theme.ObsidianSurface
@@ -72,6 +74,8 @@ fun HomeScreen(
     watchProgress: List<WatchProgressEntity>,
     epgByChannel: Map<String, List<EpgProgramEntity>>,
     activePlayingChannelId: Long?,
+    currentDeviceMode: DeviceMode = DeviceMode.MOBILE,
+    onSelectDeviceMode: (DeviceMode) -> Unit = {},
     onPlayOrOpenChannel: (ChannelEntity) -> Unit,
     onPlayWatchProgress: (WatchProgressEntity) -> Unit,
     onToggleFavorite: (ChannelEntity) -> Unit,
@@ -97,6 +101,13 @@ fun HomeScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
+            item {
+                DeviceModeToggleBar(
+                    currentMode = currentDeviceMode,
+                    onSelectMode = onSelectDeviceMode,
+                )
+            }
+
             item {
                 HeroBannerCard(
                     activePlaylists = activePlaylists,

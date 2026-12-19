@@ -8,8 +8,11 @@ import com.example.data.local.EpgProgramEntity
 import com.example.data.local.GorillaDao
 import com.example.data.local.PlaylistEntity
 import com.example.data.local.PreferencesManager
+import com.example.data.local.ProgramReminderEntity
 import com.example.data.local.WatchProgressEntity
 import com.example.data.remote.CloudSyncRepository
+import com.example.model.CloudFavoriteDoc
+import com.example.model.CloudProgressDoc
 import com.example.model.ContentKind
 import com.example.model.ExternalSubtitleConfig
 import com.example.model.OpenSubtitleCandidate
@@ -17,6 +20,7 @@ import com.example.model.SeriesEpisode
 import com.example.model.ShareCodeEntry
 import com.example.model.UserPreferences
 import com.example.model.VodDetailInfo
+import com.example.notifications.ReminderScheduler
 import com.example.util.M3uParser
 import com.example.util.SubtitleHttpServer
 import com.example.util.SubtitleProcessor
@@ -65,6 +69,89 @@ class GorillaRepository(
             nowMs = now - 3_600_000L,
             horizonMs = now + 6 * 3_600_000L,
         )
+    }
+
+    fun observeReminders(): Flow<List<ProgramReminderEntity>> =
+        dao.observeReminders(System.currentTimeMillis() - 60_000L)
+
+    suspend fun getAllLocalFavorites(): List<ChannelEntity> = withContext(Dispatchers.IO) {
+        dao.getAllFavoriteChannels()
+    }
+
+    suspend fun applyCloudFavorites(docs: List<CloudFavoriteDoc>): Int = withContext(Dispatchers.IO) {
+        var applied = 0
+        docs.forEach { doc ->
+            if (doc.streamUrl.isNotBlank()) {
+                val existing = dao.getChannelByStreamUrl(doc.streamUrl)
+                if (existing != null && !existing.isFavorite) {
+                    dao.setFavoriteByStreamUrl(doc.streamUrl, true)
+                    applied++
+                }
+            }
+        }
+        applied
+    }
+
+    suspend fun applyCloudProgress(docs: List<CloudProgressDoc>): Int = withContext(Dispatchers.IO) {
+        var applied = 0
+        docs.forEach { doc ->
+            if (doc.streamUrl.isNotBlank()) {
+                val localChannel = dao.getChannelByStreamUrl(doc.streamUrl)
+                val channelId = localChannel?.id ?: (doc.streamUrl.hashCode().toLong() and 0x7FFFFFFFL) + 1_000_000_000L
+                val playlistId = localChannel?.playlistId ?: 0L
+                val kind = runCatching { ContentKind.valueOf(doc.kind) }.getOrDefault(ContentKind.MOVIE)
+                dao.upsertWatchProgress(
+                    WatchProgressEntity(
+                        channelId = channelId,
+                        playlistId = playlistId,
+                        streamUrl = doc.streamUrl,
+                        title = doc.title.ifBlank { localChannel?.name ?: "Video" },
+                        logoUrl = doc.logoUrl.ifBlank { localChannel?.logoUrl.orEmpty() },
+                        groupTitle = doc.groupTitle.ifBlank { localChannel?.groupTitle.orEmpty() },
+                        kind = kind,
+                        positionMs = doc.positionMs.coerceAtLeast(0L),
+                        durationMs = doc.durationMs.coerceAtLeast(0L),
+                        updatedAt = doc.updatedAt?.toDate()?.time ?: System.currentTimeMillis(),
+                    )
+                )
+                applied++
+            }
+        }
+        applied
+    }
+
+    suspend fun scheduleReminder(
+        channel: ChannelEntity,
+        program: EpgProgramEntity,
+        minutesBefore: Int = 5,
+    ): ProgramReminderEntity = withContext(Dispatchers.IO) {
+        dao.pruneExpiredReminders(System.currentTimeMillis() - 60 * 60_000L)
+        val key = "${program.tvgId}_${program.startMs}"
+        val notifyAt = maxOf(
+            program.startMs - minutesBefore * 60_000L,
+            System.currentTimeMillis() + 10_000L,
+        )
+        val entity = ProgramReminderEntity(
+            reminderKey = key,
+            channelId = channel.id,
+            channelName = channel.name,
+            streamUrl = channel.streamUrl,
+            groupTitle = channel.groupTitle,
+            logoUrl = channel.logoUrl,
+            tvgId = program.tvgId,
+            programTitle = program.title,
+            startMs = program.startMs,
+            endMs = program.endMs,
+            notifyAtMs = notifyAt,
+        )
+        dao.upsertReminder(entity)
+        ReminderScheduler.schedule(context, entity)
+        entity
+    }
+
+    suspend fun cancelReminder(reminderKey: String) = withContext(Dispatchers.IO) {
+        ReminderScheduler.cancel(context, reminderKey)
+        dao.deleteReminder(reminderKey)
     }
 
     suspend fun importPlaylistFromUrl(
@@ -523,7 +610,7 @@ class GorillaRepository(
     private fun downloadBytes(url: String): ByteArray {
         val request = Request.Builder()
             .url(url)
-            .header("User-Agent", "GorillaTV/1.0 (Android; IPTV)")
+            .header("User-Agent", PreferencesManager.readSyncUserAgent(context))
             .build()
         okHttpClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {

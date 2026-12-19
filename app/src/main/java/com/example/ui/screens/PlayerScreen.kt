@@ -93,8 +93,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import android.view.KeyEvent as AndroidKeyEvent
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -146,6 +153,8 @@ fun PlayerScreen(
     onZapChannel: (Int) -> Unit,
     onRecallPreviousChannel: () -> Unit,
     onStepEpisode: (Int) -> Unit,
+    onPlayNextEpisodeNow: () -> Unit = {},
+    onCancelNextEpisodeCountdown: () -> Unit = {},
     onCycleAspectMode: () -> Unit,
     onSetPlaybackSpeed: (Float) -> Unit,
     onStartSleepTimer: (Int) -> Unit,
@@ -198,11 +207,84 @@ fun PlayerScreen(
     }
 
     val channel = playbackState.activeChannel
+    val focusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(Unit) {
+        runCatching { focusRequester.requestFocus() }
+    }
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color.Black),
+            .background(Color.Black)
+            .focusRequester(focusRequester)
+            .focusable()
+            .onPreviewKeyEvent { keyEvent ->
+                if (keyEvent.type != KeyEventType.KeyDown || showSubsSheet || showSleepDialog) {
+                    return@onPreviewKeyEvent false
+                }
+                when (keyEvent.nativeKeyEvent.keyCode) {
+                    AndroidKeyEvent.KEYCODE_DPAD_UP,
+                    AndroidKeyEvent.KEYCODE_CHANNEL_UP -> {
+                        if (playbackState.isLiveStream) {
+                            onZapChannel(1)
+                            controlsVisible = true
+                            true
+                        } else {
+                            controlsVisible = true
+                            false
+                        }
+                    }
+                    AndroidKeyEvent.KEYCODE_DPAD_DOWN,
+                    AndroidKeyEvent.KEYCODE_CHANNEL_DOWN -> {
+                        if (playbackState.isLiveStream) {
+                            onZapChannel(-1)
+                            controlsVisible = true
+                            true
+                        } else {
+                            controlsVisible = true
+                            false
+                        }
+                    }
+                    AndroidKeyEvent.KEYCODE_DPAD_LEFT -> {
+                        if (!controlsVisible && !playbackState.isLiveStream) {
+                            onSeekBy(-10_000L)
+                            gestureHudIsBrightness = false
+                            gestureHudText = "-10 s"
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        if (!controlsVisible && !playbackState.isLiveStream) {
+                            onSeekBy(10_000L)
+                            gestureHudIsBrightness = false
+                            gestureHudText = "+10 s"
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    AndroidKeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+                    AndroidKeyEvent.KEYCODE_MEDIA_PLAY,
+                    AndroidKeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                        onTogglePlayPause()
+                        controlsVisible = true
+                        true
+                    }
+                    AndroidKeyEvent.KEYCODE_DPAD_CENTER,
+                    AndroidKeyEvent.KEYCODE_ENTER -> {
+                        if (!controlsVisible) {
+                            controlsVisible = true
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    else -> false
+                }
+            },
     ) {
         // 1. Video surface or Chromecast remote panel, keyed by DeviceInfo for Media3 Cast transitions
         key(playbackState.deviceInfo) {
@@ -326,14 +408,81 @@ fun PlayerScreen(
             }
         }
 
-        // 4. Buffering & Error indicators
-        if (playbackState.isBuffering && !playbackState.isRemoteCast) {
-            CircularProgressIndicator(
-                color = accent,
+        // 4. Buffering, Reconnect & Error indicators
+        if ((playbackState.isBuffering || playbackState.reconnectStatus != null) && !playbackState.isRemoteCast) {
+            Column(
+                modifier = Modifier.align(Alignment.Center),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                CircularProgressIndicator(
+                    color = accent,
+                    modifier = Modifier.size(48.dp),
+                )
+                if (playbackState.reconnectStatus != null) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = ObsidianBg.copy(alpha = 0.85f),
+                        border = BorderStroke(1.dp, accent.copy(alpha = 0.5f)),
+                    ) {
+                        Text(
+                            text = playbackState.reconnectStatus,
+                            color = accent,
+                            style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        val nextSec = playbackState.nextEpisodeCountdownSeconds
+        if (nextSec != null && !isInPipMode) {
+            Surface(
                 modifier = Modifier
-                    .align(Alignment.Center)
-                    .size(48.dp),
-            )
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 24.dp, bottom = 110.dp),
+                shape = MaterialTheme.shapes.large,
+                color = ObsidianSurface.copy(alpha = 0.95f),
+                border = BorderStroke(1.5.dp, accent),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp).widthIn(max = 300.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "Siguiente episodio en ${nextSec}s",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = accent,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    if (!playbackState.nextEpisodeTitle.isNullOrBlank()) {
+                        Text(
+                            text = playbackState.nextEpisodeTitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = onPlayNextEpisodeNow,
+                            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = OnAmber),
+                            modifier = Modifier.testTag("player_next_ep_now"),
+                        ) {
+                            Text("Ver ahora", fontWeight = FontWeight.Bold)
+                        }
+                        OutlinedButton(
+                            onClick = onCancelNextEpisodeCountdown,
+                            border = BorderStroke(1.dp, ObsidianBorder),
+                            modifier = Modifier.testTag("player_next_ep_cancel"),
+                        ) {
+                            Text("Cancelar")
+                        }
+                    }
+                }
+            }
         }
 
         if (playbackState.errorMessage != null) {

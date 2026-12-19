@@ -44,6 +44,9 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.DrawerValue
@@ -90,19 +93,26 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.data.local.ChannelEntity
 import com.example.model.ContentKind
+import com.example.model.DeviceMode
+import com.example.ui.components.CategoryManagerSheet
 import com.example.ui.components.DrawerNavOption
+import com.example.ui.components.EpgScheduleSheet
 import com.example.ui.components.FloatingMiniPlayerWindow
 import com.example.ui.components.GorillaCastButton
 import com.example.ui.components.GorillaDrawerContent
 import com.example.ui.components.ParentalPinDialog
+import com.example.ui.components.TvNavigationSidebar
 import com.example.ui.screens.CatalogMode
 import com.example.ui.screens.CatalogScreen
 import com.example.ui.screens.DetailModalSheet
+import com.example.ui.screens.GlobalSearchScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.MultiViewScreen
 import com.example.ui.screens.PlayerScreen
 import com.example.ui.screens.PlaylistsScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.TvCatalogScreen
+import com.example.ui.screens.TvHomeScreen
 import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.GorillaTVTheme
 import com.example.ui.theme.LiveGreen
@@ -136,6 +146,9 @@ object PlaylistsRoute
 
 @Serializable
 object SettingsRoute
+
+@Serializable
+object SearchRoute
 
 private data class PrimaryNavTab(
     val route: Any,
@@ -228,11 +241,13 @@ private fun GorillaAppRoot(
     onRequestPip: () -> Unit,
 ) {
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
+    val deviceMode by viewModel.resolvedDeviceMode.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
     val activePlaylistIds by viewModel.activePlaylistIds.collectAsStateWithLifecycle()
     val channels by viewModel.channels.collectAsStateWithLifecycle()
     val favorites by viewModel.favoriteChannels.collectAsStateWithLifecycle()
     val epgByChannel by viewModel.epgByChannel.collectAsStateWithLifecycle()
+    val reminders by viewModel.reminders.collectAsStateWithLifecycle()
     val watchProgress by viewModel.watchProgress.collectAsStateWithLifecycle()
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
     val player by viewModel.playerController.playerFlow.collectAsStateWithLifecycle()
@@ -257,6 +272,8 @@ private fun GorillaAppRoot(
 
     var isPlayerFullscreen by remember { mutableStateOf(false) }
     var isMultiViewOpen by remember { mutableStateOf(false) }
+    var showCategoryManager by remember { mutableStateOf(false) }
+    var showEpgSheet by remember { mutableStateOf(false) }
     var pendingPinChannel by remember { mutableStateOf<ChannelEntity?>(null) }
 
     LaunchedEffect(Unit) {
@@ -283,6 +300,7 @@ private fun GorillaAppRoot(
         currentDest?.hasRoute<FavoritesRoute>() == true -> "favorites"
         currentDest?.hasRoute<PlaylistsRoute>() == true -> "playlists"
         currentDest?.hasRoute<SettingsRoute>() == true -> "settings"
+        currentDest?.hasRoute<SearchRoute>() == true -> "search"
         else -> "home"
     }
 
@@ -297,6 +315,7 @@ private fun GorillaAppRoot(
             "favorites" -> FavoritesRoute
             "playlists" -> PlaylistsRoute
             "settings" -> SettingsRoute
+            "search" -> SearchRoute
             else -> HomeRoute
         }
         navController.navigate(target) {
@@ -344,7 +363,11 @@ private fun GorillaAppRoot(
         else -> "General"
     }
 
-    val categoryCounts = remember(channels, favorites, currentRouteKey) {
+    val allCategoryNames = remember(channels) {
+        channels.map { it.groupTitle }.distinct()
+    }
+
+    val categoryCounts = remember(channels, favorites, currentRouteKey, prefs.pinnedCategories, prefs.hiddenCategories) {
         val sectionChannels = when (currentRouteKey) {
             "live" -> channels.filter { it.kind == ContentKind.LIVE }
             "movies" -> channels.filter { it.kind == ContentKind.MOVIE }
@@ -362,12 +385,205 @@ private fun GorillaAppRoot(
                 grouped.add(0, CategorySorter.RECENT_CATEGORY to minOf(sectionChannels.size, 60))
             }
         }
-        CategorySorter.sortCategoryCounts(grouped)
+        CategorySorter.sortCategoryCounts(
+            items = grouped,
+            pinnedCategories = prefs.pinnedCategories,
+            hiddenCategories = if (currentRouteKey == "favorites") emptySet() else prefs.hiddenCategories,
+        )
     }
 
     val accent = MaterialTheme.colorScheme.primary
 
     Box(modifier = Modifier.fillMaxSize().background(ObsidianBg)) {
+        if (deviceMode == DeviceMode.TV) {
+            Row(modifier = Modifier.fillMaxSize()) {
+                TvNavigationSidebar(
+                    currentRouteKey = currentRouteKey,
+                    remindersCount = reminders.size,
+                    onNavigate = navigateToRouteKey,
+                    onOpenMultiView = { isMultiViewOpen = true },
+                    onOpenEpg = { showEpgSheet = true },
+                    onSwitchToMobile = { viewModel.setDeviceMode(DeviceMode.MOBILE) },
+                )
+                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    NavHost(
+                        navController = navController,
+                        startDestination = HomeRoute,
+                        enterTransition = { fadeIn() },
+                        exitTransition = { fadeOut() },
+                    ) {
+                        composable<HomeRoute> {
+                            TvHomeScreen(
+                                playlists = playlists,
+                                activePlaylistIds = activePlaylistIds,
+                                channels = channels,
+                                favorites = favorites,
+                                watchProgress = watchProgress,
+                                epgByChannel = epgByChannel,
+                                activePlayingChannelId = playbackState.activeChannel?.id,
+                                onSelectDeviceMode = viewModel::setDeviceMode,
+                                onPlayOrOpenChannel = handleOpenChannel,
+                                onPlayWatchProgress = { item ->
+                                    viewModel.playWatchProgressItem(item)
+                                    isPlayerFullscreen = true
+                                },
+                                onToggleFavorite = viewModel::toggleFavorite,
+                                onPlayRandom = {
+                                    viewModel.playRandomChannel { isPlayerFullscreen = true }
+                                },
+                                onOpenPlaylists = { navigateToRouteKey("playlists") },
+                                onLoadDemo = viewModel::loadDemoPlaylist,
+                            )
+                        }
+                        composable<LiveRoute> {
+                            TvCatalogScreen(
+                                mode = CatalogMode.LIVE,
+                                allChannels = channels,
+                                filterState = filterState,
+                                epgByChannel = epgByChannel,
+                                activePlayingChannelId = playbackState.activeChannel?.id,
+                                pinnedCategories = prefs.pinnedCategories,
+                                hiddenCategories = prefs.hiddenCategories,
+                                onSearchChange = viewModel::updateSearchQuery,
+                                onSelectGroup = viewModel::selectGroup,
+                                onSelectSortOrder = viewModel::selectSortOrder,
+                                onViewModeChange = viewModel::setCatalogViewMode,
+                                onOpenCategoryManager = { showCategoryManager = true },
+                                onPlayOrOpenChannel = handleOpenChannel,
+                                onToggleFavorite = viewModel::toggleFavorite,
+                                onOpenPlaylists = { navigateToRouteKey("playlists") },
+                            )
+                        }
+                        composable<MoviesRoute> {
+                            TvCatalogScreen(
+                                mode = CatalogMode.MOVIES,
+                                allChannels = channels,
+                                filterState = filterState,
+                                epgByChannel = epgByChannel,
+                                activePlayingChannelId = playbackState.activeChannel?.id,
+                                pinnedCategories = prefs.pinnedCategories,
+                                hiddenCategories = prefs.hiddenCategories,
+                                onSearchChange = viewModel::updateSearchQuery,
+                                onSelectGroup = viewModel::selectGroup,
+                                onSelectSortOrder = viewModel::selectSortOrder,
+                                onViewModeChange = viewModel::setCatalogViewMode,
+                                onOpenCategoryManager = { showCategoryManager = true },
+                                onPlayOrOpenChannel = handleOpenChannel,
+                                onToggleFavorite = viewModel::toggleFavorite,
+                                onOpenPlaylists = { navigateToRouteKey("playlists") },
+                            )
+                        }
+                        composable<SeriesRoute> {
+                            TvCatalogScreen(
+                                mode = CatalogMode.SERIES,
+                                allChannels = channels,
+                                filterState = filterState,
+                                epgByChannel = epgByChannel,
+                                activePlayingChannelId = playbackState.activeChannel?.id,
+                                pinnedCategories = prefs.pinnedCategories,
+                                hiddenCategories = prefs.hiddenCategories,
+                                onSearchChange = viewModel::updateSearchQuery,
+                                onSelectGroup = viewModel::selectGroup,
+                                onSelectSortOrder = viewModel::selectSortOrder,
+                                onViewModeChange = viewModel::setCatalogViewMode,
+                                onOpenCategoryManager = { showCategoryManager = true },
+                                onPlayOrOpenChannel = handleOpenChannel,
+                                onToggleFavorite = viewModel::toggleFavorite,
+                                onOpenPlaylists = { navigateToRouteKey("playlists") },
+                            )
+                        }
+                        composable<FavoritesRoute> {
+                            TvCatalogScreen(
+                                mode = CatalogMode.FAVORITES,
+                                allChannels = channels,
+                                filterState = filterState,
+                                epgByChannel = epgByChannel,
+                                activePlayingChannelId = playbackState.activeChannel?.id,
+                                pinnedCategories = prefs.pinnedCategories,
+                                hiddenCategories = emptySet(),
+                                onSearchChange = viewModel::updateSearchQuery,
+                                onSelectGroup = viewModel::selectGroup,
+                                onSelectSortOrder = viewModel::selectSortOrder,
+                                onViewModeChange = viewModel::setCatalogViewMode,
+                                onOpenCategoryManager = { showCategoryManager = true },
+                                onPlayOrOpenChannel = handleOpenChannel,
+                                onToggleFavorite = viewModel::toggleFavorite,
+                                onOpenPlaylists = { navigateToRouteKey("playlists") },
+                            )
+                        }
+                        composable<SearchRoute> {
+                            GlobalSearchScreen(
+                                channels = channels,
+                                epgByChannel = epgByChannel,
+                                reminders = reminders,
+                                hiddenCategories = prefs.hiddenCategories,
+                                activePlayingChannelId = playbackState.activeChannel?.id,
+                                onPlayOrOpenChannel = handleOpenChannel,
+                                onToggleFavorite = viewModel::toggleFavorite,
+                                onScheduleReminder = viewModel::scheduleReminder,
+                                onCancelReminder = viewModel::cancelReminder,
+                                onBack = { navigateToRouteKey("home") },
+                            )
+                        }
+                        composable<PlaylistsRoute> {
+                            PlaylistsScreen(
+                                playlists = playlists,
+                                activePlaylistIds = activePlaylistIds,
+                                isBusy = isBusy,
+                                cloudUser = cloudUser,
+                                cloudPlaylists = cloudPlaylists,
+                                myShareCodes = myShareCodes,
+                                lastGeneratedCode = lastGeneratedShareCode,
+                                isCloudBusy = isCloudBusy,
+                                onSignInWithGoogle = { viewModel.signInWithGoogle(context) },
+                                onSignOutCloud = { viewModel.signOutCloud(context) },
+                                onUploadPlaylistsToCloud = viewModel::uploadPlaylistsToCloud,
+                                onDownloadPlaylistsFromCloud = viewModel::downloadPlaylistsFromCloud,
+                                onDeleteCloudPlaylist = viewModel::deleteCloudPlaylist,
+                                onGenerateShareCode = viewModel::generateShareCode,
+                                onRedeemShareCode = viewModel::redeemShareCode,
+                                onDeleteShareCode = viewModel::deleteShareCode,
+                                onShowCloudMessage = { msg -> viewModel.showFeedbackMessage(msg) },
+                                onImportUrl = viewModel::importPlaylistUrl,
+                                onImportFile = viewModel::importPlaylistFile,
+                                onImportXtream = viewModel::importXtreamCodes,
+                                onLoadDemo = viewModel::loadDemoPlaylist,
+                                onTogglePlaylistActive = viewModel::togglePlaylistActive,
+                                onRefreshPlaylist = viewModel::refreshPlaylist,
+                                onDeletePlaylist = viewModel::deletePlaylist,
+                            )
+                        }
+                        composable<SettingsRoute> {
+                            SettingsScreen(
+                                preferences = prefs,
+                                currentDeviceMode = deviceMode,
+                                onDeviceModeChange = viewModel::setDeviceMode,
+                                onAccentPaletteChange = viewModel::setAccentPalette,
+                                onToggleSubtitlesDefault = viewModel::setSubtitlesEnabledDefault,
+                                onSubtitleFontScaleChange = viewModel::setSubtitleFontScale,
+                                onSubtitleBgOpacityChange = viewModel::setSubtitleBackgroundOpacity,
+                                onDefaultAspectModeChange = viewModel::setDefaultAspectMode,
+                                onToggleAutoPlayNext = viewModel::setAutoPlayNextChannel,
+                                onToggleAutoNextEpisode = viewModel::setAutoNextEpisodeEnabled,
+                                onToggleAutoReconnect = viewModel::setAutoReconnectEnabled,
+                                onBufferProfileChange = viewModel::setBufferProfile,
+                                onSaveCustomUserAgent = viewModel::setCustomUserAgent,
+                                onAutoRefreshIntervalChange = viewModel::setAutoRefreshInterval,
+                                onRefreshPlaylistsNow = { viewModel.autoRefreshActivePlaylists(silent = false) },
+                                onOpenCategoryManager = { showCategoryManager = true },
+                                onClearHiddenCategories = viewModel::clearHiddenCategories,
+                                onSaveParentalControl = viewModel::setParentalControl,
+                                onSaveTmdbKey = viewModel::setTmdbApiKey,
+                                onSaveOpenSubtitlesKey = viewModel::setOpenSubtitlesApiKey,
+                                onExportBackup = viewModel::exportBackup,
+                                onImportBackup = viewModel::importBackup,
+                                onClearWatchHistory = viewModel::clearWatchHistory,
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
         ModalNavigationDrawer(
             drawerState = drawerState,
             gesturesEnabled = !isPlayerFullscreen && !isMultiViewOpen && !isInPipMode,
@@ -378,6 +594,8 @@ private fun GorillaAppRoot(
                     activeSectionLabel = activeSectionLabel,
                     categoryCounts = categoryCounts,
                     selectedCategory = filterState.selectedGroup,
+                    pinnedCategories = prefs.pinnedCategories,
+                    onOpenCategoryManager = { showCategoryManager = true },
                     onSelectSection = { key ->
                         navigateToRouteKey(key)
                     },
@@ -506,6 +724,29 @@ private fun GorillaAppRoot(
                                     }
                                 },
                                 actions = {
+                                    IconButton(
+                                        onClick = { navigateToRouteKey("search") },
+                                        modifier = Modifier.testTag("topbar_search_button"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Search,
+                                            contentDescription = "Búsqueda global",
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { showEpgSheet = true },
+                                        modifier = Modifier.testTag("topbar_epg_button"),
+                                    ) {
+                                        Icon(
+                                            imageVector = if (reminders.isNotEmpty()) {
+                                                Icons.Filled.NotificationsActive
+                                            } else {
+                                                Icons.Filled.Notifications
+                                            },
+                                            contentDescription = "Guía de eventos y recordatorios",
+                                            tint = if (reminders.isNotEmpty()) accent else MaterialTheme.colorScheme.onBackground,
+                                        )
+                                    }
                                     GorillaCastButton(isRemoteCast = playbackState.isRemoteCast)
                                     IconButton(
                                         onClick = {
@@ -594,6 +835,8 @@ private fun GorillaAppRoot(
                                         watchProgress = watchProgress,
                                         epgByChannel = epgByChannel,
                                         activePlayingChannelId = playbackState.activeChannel?.id,
+                                        currentDeviceMode = deviceMode,
+                                        onSelectDeviceMode = viewModel::setDeviceMode,
                                         onPlayOrOpenChannel = handleOpenChannel,
                                         onPlayWatchProgress = { item ->
                                             viewModel.playWatchProgressItem(item)
@@ -611,6 +854,8 @@ private fun GorillaAppRoot(
                                         filterState = filterState,
                                         epgByChannel = epgByChannel,
                                         activePlayingChannelId = playbackState.activeChannel?.id,
+                                        pinnedCategories = prefs.pinnedCategories,
+                                        hiddenCategories = prefs.hiddenCategories,
                                         onSearchChange = viewModel::updateSearchQuery,
                                         onSelectGroup = viewModel::selectGroup,
                                         onSelectSortOrder = viewModel::selectSortOrder,
@@ -627,6 +872,8 @@ private fun GorillaAppRoot(
                                         filterState = filterState,
                                         epgByChannel = epgByChannel,
                                         activePlayingChannelId = playbackState.activeChannel?.id,
+                                        pinnedCategories = prefs.pinnedCategories,
+                                        hiddenCategories = prefs.hiddenCategories,
                                         onSearchChange = viewModel::updateSearchQuery,
                                         onSelectGroup = viewModel::selectGroup,
                                         onSelectSortOrder = viewModel::selectSortOrder,
@@ -643,6 +890,8 @@ private fun GorillaAppRoot(
                                         filterState = filterState,
                                         epgByChannel = epgByChannel,
                                         activePlayingChannelId = playbackState.activeChannel?.id,
+                                        pinnedCategories = prefs.pinnedCategories,
+                                        hiddenCategories = prefs.hiddenCategories,
                                         onSearchChange = viewModel::updateSearchQuery,
                                         onSelectGroup = viewModel::selectGroup,
                                         onSelectSortOrder = viewModel::selectSortOrder,
@@ -659,6 +908,8 @@ private fun GorillaAppRoot(
                                         filterState = filterState,
                                         epgByChannel = epgByChannel,
                                         activePlayingChannelId = playbackState.activeChannel?.id,
+                                        pinnedCategories = prefs.pinnedCategories,
+                                        hiddenCategories = emptySet(),
                                         onSearchChange = viewModel::updateSearchQuery,
                                         onSelectGroup = viewModel::selectGroup,
                                         onSelectSortOrder = viewModel::selectSortOrder,
@@ -666,6 +917,20 @@ private fun GorillaAppRoot(
                                         onPlayOrOpenChannel = handleOpenChannel,
                                         onToggleFavorite = viewModel::toggleFavorite,
                                         onOpenPlaylists = { navigateToRouteKey("playlists") },
+                                    )
+                                }
+                                composable<SearchRoute> {
+                                    GlobalSearchScreen(
+                                        channels = channels,
+                                        epgByChannel = epgByChannel,
+                                        reminders = reminders,
+                                        hiddenCategories = prefs.hiddenCategories,
+                                        activePlayingChannelId = playbackState.activeChannel?.id,
+                                        onPlayOrOpenChannel = handleOpenChannel,
+                                        onToggleFavorite = viewModel::toggleFavorite,
+                                        onScheduleReminder = viewModel::scheduleReminder,
+                                        onCancelReminder = viewModel::cancelReminder,
+                                        onBack = { navigateToRouteKey("home") },
                                     )
                                 }
                                 composable<PlaylistsRoute> {
@@ -699,12 +964,22 @@ private fun GorillaAppRoot(
                                 composable<SettingsRoute> {
                                     SettingsScreen(
                                         preferences = prefs,
+                                        currentDeviceMode = deviceMode,
+                                        onDeviceModeChange = viewModel::setDeviceMode,
                                         onAccentPaletteChange = viewModel::setAccentPalette,
                                         onToggleSubtitlesDefault = viewModel::setSubtitlesEnabledDefault,
                                         onSubtitleFontScaleChange = viewModel::setSubtitleFontScale,
                                         onSubtitleBgOpacityChange = viewModel::setSubtitleBackgroundOpacity,
                                         onDefaultAspectModeChange = viewModel::setDefaultAspectMode,
                                         onToggleAutoPlayNext = viewModel::setAutoPlayNextChannel,
+                                        onToggleAutoNextEpisode = viewModel::setAutoNextEpisodeEnabled,
+                                        onToggleAutoReconnect = viewModel::setAutoReconnectEnabled,
+                                        onBufferProfileChange = viewModel::setBufferProfile,
+                                        onSaveCustomUserAgent = viewModel::setCustomUserAgent,
+                                        onAutoRefreshIntervalChange = viewModel::setAutoRefreshInterval,
+                                        onRefreshPlaylistsNow = { viewModel.autoRefreshActivePlaylists(silent = false) },
+                                        onOpenCategoryManager = { showCategoryManager = true },
+                                        onClearHiddenCategories = viewModel::clearHiddenCategories,
                                         onSaveParentalControl = viewModel::setParentalControl,
                                         onSaveTmdbKey = viewModel::setTmdbApiKey,
                                         onSaveOpenSubtitlesKey = viewModel::setOpenSubtitlesApiKey,
@@ -718,6 +993,7 @@ private fun GorillaAppRoot(
                     }
                 }
             }
+        }
         }
 
         // Detail Sheet Overlay (Movies & Series)
@@ -794,6 +1070,8 @@ private fun GorillaAppRoot(
                 onZapChannel = viewModel::zapChannel,
                 onRecallPreviousChannel = { viewModel.playerController.playPreviousWatchedChannel() },
                 onStepEpisode = { viewModel.playerController.stepEpisode(it) },
+                onPlayNextEpisodeNow = { viewModel.playerController.playNextEpisodeNow() },
+                onCancelNextEpisodeCountdown = { viewModel.playerController.cancelNextEpisodeCountdown() },
                 onCycleAspectMode = { viewModel.playerController.cycleAspectMode() },
                 onSetPlaybackSpeed = { viewModel.playerController.setPlaybackSpeed(it) },
                 onStartSleepTimer = { viewModel.playerController.startSleepTimer(it) },
@@ -828,6 +1106,30 @@ private fun GorillaAppRoot(
                         isPlayerFullscreen = true
                     }
                 },
+            )
+        }
+
+        if (showCategoryManager) {
+            CategoryManagerSheet(
+                allCategories = allCategoryNames,
+                pinnedCategories = prefs.pinnedCategories,
+                hiddenCategories = prefs.hiddenCategories,
+                onTogglePin = viewModel::togglePinnedCategory,
+                onToggleHide = viewModel::toggleHiddenCategory,
+                onShowAllHidden = viewModel::clearHiddenCategories,
+                onDismiss = { showCategoryManager = false },
+            )
+        }
+
+        if (showEpgSheet) {
+            EpgScheduleSheet(
+                channels = channels,
+                epgByChannel = epgByChannel,
+                reminders = reminders,
+                onPlayChannel = handleOpenChannel,
+                onScheduleReminder = viewModel::scheduleReminder,
+                onCancelReminder = viewModel::cancelReminder,
+                onDismiss = { showEpgSheet = false },
             )
         }
 

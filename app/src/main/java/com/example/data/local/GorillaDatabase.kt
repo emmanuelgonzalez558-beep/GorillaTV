@@ -23,8 +23,9 @@ class GorillaConverters {
         ChannelEntity::class,
         WatchProgressEntity::class,
         EpgProgramEntity::class,
+        ProgramReminderEntity::class,
     ],
-    version = 1,
+    version = 4,
     exportSchema = false,
 )
 @TypeConverters(GorillaConverters::class)

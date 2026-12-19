@@ -755,6 +755,8 @@ fun GorillaDrawerContent(
     activeSectionLabel: String,
     categoryCounts: List<Pair<String, Int>>,
     selectedCategory: String,
+    pinnedCategories: Set<String> = emptySet(),
+    onOpenCategoryManager: () -> Unit = {},
     onSelectSection: (String) -> Unit,
     onSelectCategory: (String) -> Unit,
     onOpenMultiView: () -> Unit,
@@ -939,7 +941,7 @@ fun GorillaDrawerContent(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 8.dp),
+                        .padding(horizontal = 18.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -947,11 +949,27 @@ fun GorillaDrawerContent(
                         text = "CATEGORÍAS • ${activeSectionLabel.uppercase()}",
                         style = MaterialTheme.typography.labelMedium,
                         color = TextMuted,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "Gestionar",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = accent,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clickable {
+                                onCloseDrawer()
+                                onOpenCategoryManager()
+                            }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .testTag("drawer_manage_categories_button"),
                     )
                     Text(
                         text = "${categoryCounts.size}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = accent,
+                        color = TextMuted,
                     )
                 }
                 LazyColumn(
@@ -979,6 +997,7 @@ fun GorillaDrawerContent(
                     items(categoryCounts, key = { it.first }) { (group, count) ->
                         val active = group == selectedCategory
                         val isAdult = CategorySorter.isAdultCategory(group)
+                        val isPinned = pinnedCategories.any { it.equals(group, ignoreCase = true) }
                         NavigationDrawerItem(
                             label = {
                                 Row(
@@ -987,7 +1006,7 @@ fun GorillaDrawerContent(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
-                                        text = group,
+                                        text = if (isPinned) "★ $group" else group,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f),

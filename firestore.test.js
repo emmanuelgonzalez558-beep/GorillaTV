@@ -301,3 +301,62 @@ test("ShareCodes: owner creates & lists own codes; another signed-in user can ge
   // Owner can delete own share code
   await assertSucceeds(aliceDb.collection("shareCodes").doc(codeId).delete());
 });
+
+test("CloudFavorites and CloudProgress: owner CRUD succeeds, cross-user and invalid payloads fail", async () => {
+  const aliceDb = dbFor(ALICE_UID);
+  const bobDb = dbFor(BOB_UID);
+  const unauth = unauthDb();
+  const created = new Date(Date.now() - 8000);
+
+  const favRef = aliceDb
+    .collection("users")
+    .doc(ALICE_UID)
+    .collection("cloudFavorites")
+    .doc("fav_abc123");
+
+  const validFav = {
+    ownerUid: ALICE_UID,
+    streamUrl: "https://example.com/live/espn.m3u8",
+    name: "ESPN Deportes",
+    groupTitle: "Eventos en Vivo",
+    kind: "LIVE",
+    logoUrl: "https://example.com/espn.png",
+    createdAt: created,
+    updatedAt: created,
+  };
+
+  await assertFails(unauth.collection("users").doc(ALICE_UID).collection("cloudFavorites").doc("fav_abc123").set(validFav));
+  await assertSucceeds(favRef.set(validFav));
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("cloudFavorites").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("cloudFavorites").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("cloudFavorites").doc("fav_abc123").delete());
+  await assertSucceeds(favRef.delete());
+
+  const progRef = aliceDb
+    .collection("users")
+    .doc(ALICE_UID)
+    .collection("cloudProgress")
+    .doc("pg_xyz789");
+
+  const validProg = {
+    ownerUid: ALICE_UID,
+    streamUrl: "https://example.com/vod/movie.mp4",
+    title: "Película Demo",
+    groupTitle: "Cine",
+    kind: "MOVIE",
+    logoUrl: "",
+    positionMs: 125000,
+    durationMs: 5400000,
+    createdAt: created,
+    updatedAt: created,
+  };
+
+  await assertSucceeds(progRef.set(validProg));
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("cloudProgress").orderBy("updatedAt", "desc").get()
+  );
+  await assertFails(progRef.update({ positionMs: -10, updatedAt: new Date(Date.now() - 1000) }));
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("cloudProgress").get());
+  await assertSucceeds(progRef.delete());
+});
+

@@ -2,8 +2,12 @@ package com.example.data.remote
 
 import android.content.Context
 import com.example.R
+import com.example.data.local.ChannelEntity
 import com.example.data.local.PlaylistEntity
+import com.example.data.local.WatchProgressEntity
+import com.example.model.CloudFavoriteDoc
 import com.example.model.CloudPlaylistDoc
+import com.example.model.CloudProgressDoc
 import com.example.model.ShareCodeDoc
 import com.example.model.ShareCodeEntry
 import com.google.firebase.Firebase
@@ -280,6 +284,200 @@ class CloudSyncRepository(
         }
     }
 
+    fun observeCloudFavorites(uid: String): Flow<List<CloudFavoriteDoc>> =
+        db.collection("users")
+            .document(uid)
+            .collection("cloudFavorites")
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(
+                    CloudFavoriteDoc::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                )
+            }
+
+    fun observeCloudProgress(uid: String): Flow<List<CloudProgressDoc>> =
+        db.collection("users")
+            .document(uid)
+            .collection("cloudProgress")
+            .orderBy("updatedAt", Query.Direction.DESCENDING)
+            .limit(40)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(
+                    CloudProgressDoc::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                )
+            }
+
+    suspend fun syncFavoritesToCloud(
+        uid: String,
+        favorites: List<ChannelEntity>,
+    ): Result<Int> {
+        val currentUid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Inicia sesión con Google primero."))
+        if (currentUid != uid) {
+            return Result.failure(IllegalStateException("La sesión cambió; vuelve a intentarlo."))
+        }
+        val colRef = db.collection("users").document(uid).collection("cloudFavorites")
+        return try {
+            var count = 0
+            favorites.filter { it.streamUrl.isNotBlank() }.take(150).forEach { ch ->
+                val docId = stableStreamDocId("fav", ch.streamUrl)
+                val docRef = colRef.document(docId)
+                val existing = docRef.get().await()
+                val safeUrl = ch.streamUrl.trim().take(2048)
+                val safeName = ch.name.trim().ifBlank { "Favorito" }.take(200)
+                val safeGroup = ch.groupTitle.trim().take(160)
+                val safeLogo = ch.logoUrl.trim().take(2048)
+                if (existing.exists()) {
+                    docRef.update(
+                        mapOf(
+                            "streamUrl" to safeUrl,
+                            "name" to safeName,
+                            "groupTitle" to safeGroup,
+                            "kind" to ch.kind.name,
+                            "logoUrl" to safeLogo,
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    ).await()
+                } else {
+                    docRef.set(
+                        mapOf(
+                            "ownerUid" to uid,
+                            "streamUrl" to safeUrl,
+                            "name" to safeName,
+                            "groupTitle" to safeGroup,
+                            "kind" to ch.kind.name,
+                            "logoUrl" to safeLogo,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    ).await()
+                }
+                count++
+            }
+            Result.success(count)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, colRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setCloudFavorite(uid: String, channel: ChannelEntity, isFavorite: Boolean): Result<Unit> {
+        val currentUid = auth.currentUser?.uid ?: return Result.success(Unit)
+        if (currentUid != uid || channel.streamUrl.isBlank()) return Result.success(Unit)
+        val docRef = db.collection("users").document(uid)
+            .collection("cloudFavorites")
+            .document(stableStreamDocId("fav", channel.streamUrl))
+        return try {
+            if (!isFavorite) {
+                docRef.delete().await()
+            } else {
+                val existing = docRef.get().await()
+                val safeUrl = channel.streamUrl.trim().take(2048)
+                val safeName = channel.name.trim().ifBlank { "Favorito" }.take(200)
+                val safeGroup = channel.groupTitle.trim().take(160)
+                val safeLogo = channel.logoUrl.trim().take(2048)
+                if (existing.exists()) {
+                    docRef.update(
+                        mapOf(
+                            "streamUrl" to safeUrl,
+                            "name" to safeName,
+                            "groupTitle" to safeGroup,
+                            "kind" to channel.kind.name,
+                            "logoUrl" to safeLogo,
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    ).await()
+                } else {
+                    docRef.set(
+                        mapOf(
+                            "ownerUid" to uid,
+                            "streamUrl" to safeUrl,
+                            "name" to safeName,
+                            "groupTitle" to safeGroup,
+                            "kind" to channel.kind.name,
+                            "logoUrl" to safeLogo,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    ).await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun syncProgressToCloud(
+        uid: String,
+        items: List<WatchProgressEntity>,
+    ): Result<Int> {
+        val currentUid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Inicia sesión con Google primero."))
+        if (currentUid != uid) {
+            return Result.failure(IllegalStateException("La sesión cambió; vuelve a intentarlo."))
+        }
+        val colRef = db.collection("users").document(uid).collection("cloudProgress")
+        return try {
+            var count = 0
+            items.filter { it.streamUrl.isNotBlank() }.take(30).forEach { p ->
+                val docId = stableStreamDocId("pg", p.streamUrl)
+                val docRef = colRef.document(docId)
+                val existing = docRef.get().await()
+                val safeUrl = p.streamUrl.trim().take(2048)
+                val safeTitle = p.title.trim().ifBlank { "Video" }.take(240)
+                val safeGroup = p.groupTitle.trim().take(160)
+                val safeLogo = p.logoUrl.trim().take(2048)
+                val safePos = p.positionMs.coerceAtLeast(0L)
+                val safeDur = p.durationMs.coerceAtLeast(0L)
+                if (existing.exists()) {
+                    docRef.update(
+                        mapOf(
+                            "streamUrl" to safeUrl,
+                            "title" to safeTitle,
+                            "groupTitle" to safeGroup,
+                            "kind" to p.kind.name,
+                            "logoUrl" to safeLogo,
+                            "positionMs" to safePos,
+                            "durationMs" to safeDur,
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    ).await()
+                } else {
+                    docRef.set(
+                        mapOf(
+                            "ownerUid" to uid,
+                            "streamUrl" to safeUrl,
+                            "title" to safeTitle,
+                            "groupTitle" to safeGroup,
+                            "kind" to p.kind.name,
+                            "logoUrl" to safeLogo,
+                            "positionMs" to safePos,
+                            "durationMs" to safeDur,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    ).await()
+                }
+                count++
+            }
+            Result.success(count)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, colRef.path)
+            Result.failure(e)
+        }
+    }
+
     companion object {
         private const val CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
@@ -291,6 +489,12 @@ class CloudSyncRepository(
             val digest = MessageDigest.getInstance("SHA-256").digest(seed.toByteArray(Charsets.UTF_8))
             val hex = digest.take(12).joinToString("") { "%02x".format(it) }
             return "pl_$hex"
+        }
+
+        fun stableStreamDocId(prefix: String, streamUrl: String): String {
+            val digest = MessageDigest.getInstance("SHA-256").digest(streamUrl.trim().toByteArray(Charsets.UTF_8))
+            val hex = digest.take(12).joinToString("") { "%02x".format(it) }
+            return "${prefix}_$hex"
         }
 
         fun entryMatchesLocal(entry: ShareCodeEntry, local: PlaylistEntity): Boolean {

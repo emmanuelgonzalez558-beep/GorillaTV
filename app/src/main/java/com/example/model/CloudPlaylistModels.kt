@@ -51,3 +51,34 @@ data class CloudUserSummary(
     val displayName: String,
     val email: String,
 )
+
+@Keep
+@IgnoreExtraProperties
+data class CloudFavoriteDoc(
+    @DocumentId val id: String = "",
+    val ownerUid: String = "",
+    val streamUrl: String = "",
+    val name: String = "",
+    val groupTitle: String = "",
+    val kind: String = "LIVE",
+    val logoUrl: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CloudProgressDoc(
+    @DocumentId val id: String = "",
+    val ownerUid: String = "",
+    val streamUrl: String = "",
+    val title: String = "",
+    val groupTitle: String = "",
+    val kind: String = "MOVIE",
+    val logoUrl: String = "",
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+

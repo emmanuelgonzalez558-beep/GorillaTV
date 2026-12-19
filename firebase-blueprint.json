@@ -121,6 +121,40 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "CloudFavorite": {
+      "title": "CloudFavorite",
+      "description": "User favorite channel, movie, or series synced across phone and TV.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "streamUrl": { "type": "string" },
+        "name": { "type": "string" },
+        "groupTitle": { "type": "string" },
+        "kind": { "type": "string", "enum": ["LIVE", "MOVIE", "SERIES"] },
+        "logoUrl": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "streamUrl", "name", "groupTitle", "kind", "logoUrl", "createdAt", "updatedAt"]
+    },
+    "CloudProgress": {
+      "title": "CloudProgress",
+      "description": "Continue-watching playback progress synced across phone and TV.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "streamUrl": { "type": "string" },
+        "title": { "type": "string" },
+        "groupTitle": { "type": "string" },
+        "kind": { "type": "string", "enum": ["LIVE", "MOVIE", "SERIES"] },
+        "logoUrl": { "type": "string" },
+        "positionMs": { "type": "integer" },
+        "durationMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "streamUrl", "title", "groupTitle", "kind", "logoUrl", "positionMs", "durationMs", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -131,6 +165,14 @@
     "/users/{userId}/cloudPlaylists/{playlistId}": {
       "schema": { "$ref": "#/entities/CloudPlaylist" },
       "description": "Private user playlist definitions synced across devices."
+    },
+    "/users/{userId}/cloudFavorites/{favoriteId}": {
+      "schema": { "$ref": "#/entities/CloudFavorite" },
+      "description": "Private user favorite channels/VOD synced across devices."
+    },
+    "/users/{userId}/cloudProgress/{progressId}": {
+      "schema": { "$ref": "#/entities/CloudProgress" },
+      "description": "Private user continue-watching progress synced across devices."
     },
     "/shareCodes/{codeId}": {
       "schema": { "$ref": "#/entities/ShareCodeBundle" },

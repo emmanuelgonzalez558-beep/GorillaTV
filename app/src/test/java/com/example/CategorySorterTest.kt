@@ -21,6 +21,11 @@ class CategorySorterTest {
             "Estrenos recientes",
             "España",
             "MX | XXX Adultos",
+            "Eventos en Vivo",
+            "USA | PPV",
+            "MX | Eventos",
+            "Eventos Adultos XXX",
+            "Live Events",
         )
 
         val sorted = CategorySorter.sortCategories(input)
@@ -29,22 +34,49 @@ class CategorySorterTest {
             // 1. Recent folders ("Recientemente" first)
             CategorySorter.RECENT_CATEGORY,
             "Estrenos recientes",
-            // 2. Named categories
+            // 2. Event folders
+            "Eventos en Vivo",
+            "Live Events",
+            "MX | Eventos",
+            "USA | PPV",
+            // 3. Named categories
             "Cine y Acción",
             "Noticias",
-            // 3. Mexico categories
+            // 4. Mexico categories
             "México TV",
             "MX | Entretenimiento",
-            // 4. Other country categories
+            // 5. Other country categories
             "Argentina",
             "España",
             "USA | Deportes",
-            // 5. Adult / XXX categories at the very end
+            // 6. Adult / XXX categories at the very end
             "Adultos",
+            "Eventos Adultos XXX",
             "MX | XXX Adultos",
             "XXX +18",
         )
 
         assertEquals(expected, sorted)
+    }
+
+    @Test
+    fun sortCategoriesRespectsPinnedAndHiddenFolders() {
+        val input = listOf(
+            CategorySorter.RECENT_CATEGORY,
+            "Eventos en Vivo",
+            "Cine",
+            "México TV",
+            "España",
+            "XXX +18",
+        )
+        val result = CategorySorter.sortCategories(
+            categories = input,
+            pinnedCategories = setOf("México TV"),
+            hiddenCategories = setOf("España", "XXX +18"),
+        )
+        assertEquals(
+            listOf("México TV", CategorySorter.RECENT_CATEGORY, "Eventos en Vivo", "Cine"),
+            result,
+        )
     }
 }

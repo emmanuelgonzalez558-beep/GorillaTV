@@ -60,6 +60,9 @@ data class PlayerPlaybackState(
     val externalSubtitle: ExternalSubtitleConfig? = null,
     val activeSubtitleText: String = "",
     val sleepTimerRemainingSeconds: Int? = null,
+    val reconnectStatus: String? = null,
+    val nextEpisodeCountdownSeconds: Int? = null,
+    val nextEpisodeTitle: String? = null,
     val errorMessage: String? = null,
 )
 
@@ -79,22 +82,47 @@ class GorillaPlayerController(
 
     private var progressJob: Job? = null
     private var sleepTimerJob: Job? = null
+    private var reconnectJob: Job? = null
+    private var nextEpisodeJob: Job? = null
+    private var reconnectAttempts = 0
+    private var autoReconnectEnabled = true
+    private var autoNextEpisodeEnabled = true
     private var latestEmbeddedCueText: String = ""
     private var lastSavedProgressMs: Long = 0L
     private var triedAltStream = false
     private var previousChannel: ChannelEntity? = null
 
+    fun updatePlaybackPreferences(autoReconnect: Boolean, autoNextEpisode: Boolean) {
+        autoReconnectEnabled = autoReconnect
+        autoNextEpisodeEnabled = autoNextEpisode
+        if (!autoNextEpisode) cancelNextEpisodeCountdown()
+    }
+
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             _state.update { it.copy(isPlaying = isPlaying) }
+            if (isPlaying) {
+                reconnectAttempts = 0
+                if (_state.value.reconnectStatus != null) {
+                    _state.update { it.copy(reconnectStatus = null) }
+                }
+            }
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_READY) {
+                reconnectAttempts = 0
+                reconnectJob?.cancel()
+            }
             _state.update {
                 it.copy(
                     isBuffering = playbackState == Player.STATE_BUFFERING,
                     errorMessage = if (playbackState == Player.STATE_READY) null else it.errorMessage,
+                    reconnectStatus = if (playbackState == Player.STATE_READY) null else it.reconnectStatus,
                 )
+            }
+            if (playbackState == Player.STATE_ENDED) {
+                maybeStartNextEpisodeCountdown()
             }
             syncPositionFromPlayer()
         }
@@ -182,10 +210,35 @@ class GorillaPlayerController(
                 )
                 return
             }
+            if (autoReconnectEnabled && ch != null && reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
+                reconnectAttempts++
+                val attempt = reconnectAttempts
+                val delayMs = attempt * 2_000L
+                val resumePos = if (_state.value.isLiveStream) 0L else _state.value.positionMs
+                _state.update {
+                    it.copy(
+                        isBuffering = true,
+                        errorMessage = null,
+                        reconnectStatus = "Reconectando señal ($attempt/$MAX_RECONNECT_ATTEMPTS)...",
+                    )
+                }
+                reconnectJob?.cancel()
+                reconnectJob = scope.launch {
+                    delay(delayMs)
+                    val controller = _player.value ?: return@launch
+                    val mediaItem = buildMediaItem(ch, _state.value.externalSubtitle)
+                    controller.setMediaItem(mediaItem, resumePos.coerceAtLeast(0L))
+                    applyTrackLanguagePreference(controller, _state.value.subtitlesEnabled)
+                    controller.prepare()
+                    controller.play()
+                }
+                return
+            }
             _state.update {
                 it.copy(
                     isBuffering = false,
                     isPlaying = false,
+                    reconnectStatus = null,
                     errorMessage = "No se pudo reproducir la señal (${error.errorCodeName}).",
                 )
             }
@@ -229,6 +282,9 @@ class GorillaPlayerController(
         if (recordPrevious && _state.value.activeChannel?.id != channel.id) {
             previousChannel = _state.value.activeChannel
         }
+        reconnectJob?.cancel()
+        cancelNextEpisodeCountdown()
+        reconnectAttempts = 0
         triedAltStream = false
         latestEmbeddedCueText = ""
         val nextExtSub = if (clearExternalSubtitle) null else _state.value.externalSubtitle
@@ -243,6 +299,9 @@ class GorillaPlayerController(
                 durationMs = 0L,
                 externalSubtitle = nextExtSub,
                 activeSubtitleText = "",
+                reconnectStatus = null,
+                nextEpisodeCountdownSeconds = null,
+                nextEpisodeTitle = null,
                 errorMessage = null,
                 isBuffering = true,
             )
@@ -280,6 +339,44 @@ class GorillaPlayerController(
             episodeQueue = queue,
         )
         return true
+    }
+
+    private fun maybeStartNextEpisodeCountdown() {
+        if (!autoNextEpisodeEnabled) return
+        val curEp = _state.value.activeEpisode ?: return
+        val queue = _state.value.episodeQueue
+        val idx = queue.indexOfFirst { it.id == curEp.id }
+        val nextEp = queue.getOrNull(idx + 1) ?: return
+        nextEpisodeJob?.cancel()
+        nextEpisodeJob = scope.launch {
+            var remaining = 8
+            while (remaining > 0 && isActive) {
+                _state.update {
+                    it.copy(
+                        nextEpisodeCountdownSeconds = remaining,
+                        nextEpisodeTitle = "T${nextEp.season} E${nextEp.episodeNumber} · ${nextEp.title}",
+                    )
+                }
+                delay(1000L)
+                remaining--
+            }
+            if (isActive) {
+                stepEpisode(1)
+            }
+        }
+    }
+
+    fun playNextEpisodeNow() {
+        cancelNextEpisodeCountdown()
+        stepEpisode(1)
+    }
+
+    fun cancelNextEpisodeCountdown() {
+        nextEpisodeJob?.cancel()
+        nextEpisodeJob = null
+        if (_state.value.nextEpisodeCountdownSeconds != null || _state.value.nextEpisodeTitle != null) {
+            _state.update { it.copy(nextEpisodeCountdownSeconds = null, nextEpisodeTitle = null) }
+        }
     }
 
     private fun reapplyCurrentChannelWithSubtitle(resumePosition: Long) {
@@ -470,6 +567,9 @@ class GorillaPlayerController(
     }
 
     fun stopPlayback() {
+        reconnectJob?.cancel()
+        cancelNextEpisodeCountdown()
+        reconnectAttempts = 0
         _player.value?.stop()
         _player.value?.clearMediaItems()
         _state.update {
@@ -480,6 +580,9 @@ class GorillaPlayerController(
                 isPlaying = false,
                 isBuffering = false,
                 activeSubtitleText = "",
+                reconnectStatus = null,
+                nextEpisodeCountdownSeconds = null,
+                nextEpisodeTitle = null,
                 errorMessage = null,
             )
         }
@@ -541,10 +644,16 @@ class GorillaPlayerController(
     fun release() {
         progressJob?.cancel()
         sleepTimerJob?.cancel()
+        reconnectJob?.cancel()
+        nextEpisodeJob?.cancel()
         _player.value?.removeListener(playerListener)
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null
         _player.value = null
         repository.stopSubtitleServer()
+    }
+
+    companion object {
+        private const val MAX_RECONNECT_ATTEMPTS = 3
     }
 }

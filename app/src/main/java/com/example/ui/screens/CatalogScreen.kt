@@ -72,6 +72,8 @@ fun CatalogScreen(
     filterState: CatalogFilterState,
     epgByChannel: Map<String, List<EpgProgramEntity>>,
     activePlayingChannelId: Long?,
+    pinnedCategories: Set<String> = emptySet(),
+    hiddenCategories: Set<String> = emptySet(),
     onSearchChange: (String) -> Unit,
     onSelectGroup: (String) -> Unit,
     onSelectSortOrder: (SortOrder) -> Unit,
@@ -82,9 +84,13 @@ fun CatalogScreen(
     modifier: Modifier = Modifier,
 ) {
     val accent = MaterialTheme.colorScheme.primary
-    val modeChannels = remember(allChannels, mode) {
+    val hiddenLower = remember(hiddenCategories) {
+        hiddenCategories.map { it.trim().lowercase() }.toSet()
+    }
+    val modeChannels = remember(allChannels, mode, hiddenLower) {
         allChannels.filter { ch ->
-            when (mode) {
+            val hidden = mode != CatalogMode.FAVORITES && ch.groupTitle.trim().lowercase() in hiddenLower
+            !hidden && when (mode) {
                 CatalogMode.LIVE -> ch.kind == ContentKind.LIVE
                 CatalogMode.MOVIES -> ch.kind == ContentKind.MOVIE
                 CatalogMode.SERIES -> ch.kind == ContentKind.SERIES
@@ -93,14 +99,18 @@ fun CatalogScreen(
         }
     }
 
-    val groups = remember(modeChannels, mode) {
+    val groups = remember(modeChannels, mode, pinnedCategories, hiddenCategories) {
         val rawGroups = modeChannels.map { it.groupTitle }.distinct()
         val withRecent = if (mode != CatalogMode.FAVORITES && modeChannels.isNotEmpty()) {
             (rawGroups + CategorySorter.RECENT_CATEGORY).distinct()
         } else {
             rawGroups
         }
-        listOf("Todos") + CategorySorter.sortCategories(withRecent)
+        listOf("Todos") + CategorySorter.sortCategories(
+            categories = withRecent,
+            pinnedCategories = pinnedCategories,
+            hiddenCategories = if (mode == CatalogMode.FAVORITES) emptySet() else hiddenCategories,
+        )
     }
 
     val filtered = remember(modeChannels, filterState) {

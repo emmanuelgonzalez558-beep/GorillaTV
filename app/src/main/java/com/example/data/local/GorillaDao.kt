@@ -96,4 +96,28 @@ interface GorillaDao {
         nowMs: Long,
         horizonMs: Long,
     ): Flow<List<EpgProgramEntity>>
+
+    @Query("SELECT * FROM channels WHERE isFavorite = 1 ORDER BY name ASC")
+    suspend fun getAllFavoriteChannels(): List<ChannelEntity>
+
+    @Query("SELECT * FROM channels WHERE streamUrl IN (:streamUrls)")
+    suspend fun getChannelsByStreamUrls(streamUrls: List<String>): List<ChannelEntity>
+
+    @Query("SELECT * FROM channels WHERE streamUrl = :streamUrl LIMIT 1")
+    suspend fun getChannelByStreamUrl(streamUrl: String): ChannelEntity?
+
+    @Query("UPDATE channels SET isFavorite = :favorite WHERE streamUrl = :streamUrl")
+    suspend fun setFavoriteByStreamUrl(streamUrl: String, favorite: Boolean)
+
+    @Upsert
+    suspend fun upsertReminder(reminder: ProgramReminderEntity)
+
+    @Query("SELECT * FROM program_reminders WHERE endMs >= :nowMs ORDER BY startMs ASC")
+    fun observeReminders(nowMs: Long): Flow<List<ProgramReminderEntity>>
+
+    @Query("DELETE FROM program_reminders WHERE reminderKey = :key")
+    suspend fun deleteReminder(key: String)
+
+    @Query("DELETE FROM program_reminders WHERE endMs < :cutoffMs")
+    suspend fun pruneExpiredReminders(cutoffMs: Long)
 }
